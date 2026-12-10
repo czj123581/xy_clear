@@ -1,0 +1,68 @@
+[
+  {
+    "package": "e2fsprogs",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1-src.tar.xz",
+    "sha512": "5976599e58ce1942f56c2e45d4e88415ae905a29a10451294647012d049951d4662e06c93492914c5c3d880097a834b8a5476464a302cf954a43393faf7fa6d4",
+    "bytes": 7600184
+  },
+  {
+    "package": "libext2fs2",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1-src.tar.xz",
+    "sha512": "5976599e58ce1942f56c2e45d4e88415ae905a29a10451294647012d049951d4662e06c93492914c5c3d880097a834b8a5476464a302cf954a43393faf7fa6d4",
+    "bytes": 7600184
+  },
+  {
+    "package": "cygwin",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/src/release/cygwin/cygwin-3.6.12-1-src.tar.xz",
+    "sha512": "9d70312a931f06d1158e7e913a23fb4aec4bb5fce6c5b55caf274a6d63905248625beaf1391f2d4518fbf5099523fdab2aa26834651856f4693fbf8862027889",
+    "bytes": 9318356
+  },
+  {
+    "package": "libcom_err2",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1-src.tar.xz",
+    "sha512": "5976599e58ce1942f56c2e45d4e88415ae905a29a10451294647012d049951d4662e06c93492914c5c3d880097a834b8a5476464a302cf954a43393faf7fa6d4",
+    "bytes": 7600184
+  },
+  {
+    "package": "libuuid1",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/util-linux/util-linux-2.40.2-2-src.tar.xz",
+    "sha512": "55f519b022990db0d31cf4e36dee9c84226a71931ce5db213a5fd083974f645b0c0c4434da5cd8c468df9c9855134a9dbadf94b8d23f7104b450e7a211a25701",
+    "bytes": 8862568
+  },
+  {
+    "package": "libblkid1",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/util-linux/util-linux-2.40.2-2-src.tar.xz",
+    "sha512": "55f519b022990db0d31cf4e36dee9c84226a71931ce5db213a5fd083974f645b0c0c4434da5cd8c468df9c9855134a9dbadf94b8d23f7104b450e7a211a25701",
+    "bytes": 8862568
+  },
+  {
+    "package": "libe2p2",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1-src.tar.xz",
+    "sha512": "5976599e58ce1942f56c2e45d4e88415ae905a29a10451294647012d049951d4662e06c93492914c5c3d880097a834b8a5476464a302cf954a43393faf7fa6d4",
+    "bytes": 7600184
+  },
+  {
+    "package": "libintl8",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/src/release/gettext/gettext-0.26-2-src.tar.xz",
+    "sha512": "b48310232028a550bced238670ab290b0887c9f0477841822a3d468bff897eb7f4dc08a5d0975f5652e5c52cf32955ff9cb43d883f363d2250f6dcfc0fce83b4",
+    "bytes": 9550008
+  },
+  {
+    "package": "libss2",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1-src.tar.xz",
+    "sha512": "5976599e58ce1942f56c2e45d4e88415ae905a29a10451294647012d049951d4662e06c93492914c5c3d880097a834b8a5476464a302cf954a43393faf7fa6d4",
+    "bytes": 7600184
+  },
+  {
+    "package": "libgcc1",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/x86_64/release/gcc/gcc-14.4.0-1-src.tar.zst",
+    "sha512": "a4fa4be6b610a7d868271027c17c46c5f64e1b125e0bec1d51d34cc47f53a670c95841ad4fdcb5aa236244e8b09e5dc194c64e788fc5011459ba2eb29a815299",
+    "bytes": 91626118
+  },
+  {
+    "package": "libiconv2",
+    "url": "https://mirrors.kernel.org/sourceware/cygwin/src/release/libiconv/libiconv-1.19-2-src.tar.xz",
+    "sha512": "62288f9458b6c5a9eec369900971e9c552747b03df0198fbe1749ca93f76bf3d3079109f115ec0f53b2dc2f72c0c8624e21fa439fc41b9a0be339465fce1c534",
+    "bytes": 5086384
+  }
+]

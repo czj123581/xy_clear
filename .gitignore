@@ -1,0 +1,45 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated builds and downloaded release packages
+/build/
+/dist/
+*.spec
+/MEmuCleaner.exe
+/MEmuCleaner*.zip
+/MEmuCleaner*.rar
+/third-party-sources/*.zip
+/third-party-sources/*.tar.*
+
+# Local application state and VM data
+.env
+.env.*
+!.env.example
+/settings.json
+/reports/
+/scan.json
+/analysis.json
+/result.json
+*.log
+*.vmdk
+*.vdi
+*.vhd
+*.vhdx
+*.ova
+*.ovf
+*.memu
+*.memu-prev
+*.memu-cleaner-backup
+*.memu-cleaner.json
+
+# Editor and OS state
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
