@@ -1,10 +1,10 @@
-# MEmu 空间清理工具 1.0
+# MEmu 空间清理工具 1.1
 
 ## 下载
 
-- [Windows 64 位 EXE](https://github.com/czj123581/xy_clear/releases/download/v1.0.0/MEmuCleaner.exe)
-- [完整源码包（含第三方对应源码）](https://github.com/czj123581/xy_clear/releases/download/v1.0.0/MEmuCleaner-source.zip)
-- [发布记录及 SHA256 校验文件](https://github.com/czj123581/xy_clear/releases/tag/v1.0.0)
+- [Windows 64 位 EXE](https://github.com/czj123581/xy_clear/releases/download/v1.1.0/MEmuCleaner.exe)
+- [完整源码包（含第三方对应源码）](https://github.com/czj123581/xy_clear/releases/download/v1.1.0/MEmuCleaner-source.zip)
+- [发布记录及 SHA256 校验文件](https://github.com/czj123581/xy_clear/releases/tag/v1.1.0)
 - [测试与验证记录](VALIDATION.md)
 
 Git 仓库提供工具源码、原生运行时、测试及构建脚本。体积较大的第三方源码归档包含在 Release 的完整源码包中，详见 [third-party-sources/README.md](third-party-sources/README.md)。
@@ -20,6 +20,14 @@ Windows 64 位独立 GUI，界面使用 Python + PySide6，与 `C:\codex_user\xy
 5. 如需退回优化前状态，选择实例并点“恢复原盘”。恢复会丢弃优化后写入的数据。
 
 保留备份时，新盘和原盘同时占用空间；备份移除后才会实际腾出空间。程序不会自动启动或关闭模拟器，也不会执行清除应用数据、卸载应用或重启 ADB。
+
+## 批量清理进度
+
+界面每秒刷新“剩余待清理”“预计剩余时间”和“已运行时间”。剩余数量按本轮所选实例统计，包含当前处理、尚未开始及失败的实例；失败项不会自动重试。总体进度条显示本轮队列进度。
+
+首台成功完成前显示“估算中”，随后根据成功实例的耗时和数据盘大小估算本轮剩余时间。磁盘速度、文件数量与校验耗时会影响实际时长，当前实例明显变慢时显示“重新估算中”。分析、恢复和释放备份也支持统计。
+
+完成、失败或停止后，保留本轮总耗时和剩余数量，状态栏列出完成、失败及未处理数量；自动刷新实例列表不会清空这些统计。开始下一轮任务时重新计时。
 
 ## 清理边界
 

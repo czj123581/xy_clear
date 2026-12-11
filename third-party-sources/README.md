@@ -1,6 +1,6 @@
 # 第三方对应源码
 
-完整源码包可从 [v1.0.0 Release](https://github.com/czj123581/xy_clear/releases/tag/v1.0.0) 下载：`MEmuCleaner-source.zip`。
+完整源码包可从 [v1.1.0 Release](https://github.com/czj123581/xy_clear/releases/tag/v1.1.0) 下载：`MEmuCleaner-source.zip`。
 
 解压后，`MEmuCleaner-source/third-party-sources/` 包含随 EXE 分发的原生组件及 Python 组件对应源码：
 

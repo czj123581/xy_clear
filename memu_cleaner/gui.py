@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import threading
+from time import monotonic
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QFont
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFile
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import __version__
+from .batch import BatchProgress, duration
 from .inventory import Manager, scan
 from .safety import Cancelled, human
 from .service import Cleaner, state_root
@@ -24,6 +26,8 @@ class Worker(QThread):
     scanned = Signal(object)
     result = Signal(str, object)
     failed = Signal(str)
+    item_started = Signal(str, float)
+    item_finished = Signal(str, str, float)
 
     def __init__(self, operation, root, manager_path, work, records, options):
         super().__init__()
@@ -42,18 +46,20 @@ class Worker(QThread):
             for index, record in enumerate(self.records):
                 if self.cancel.is_set():
                     break
+                self.item_started.emit(record.uuid, monotonic())
                 self.progress.emit(f'[{index + 1}/{len(self.records)}] {record.display_name}', 0)
                 try:
                     if self.operation in ('restore', 'discard'):
                         result = cleaner.backup_action(record, self.operation)
                     else:
                         result = cleaner.process(record, analyze=self.operation == 'analyze', **self.options)
-                    self.result.emit(record.uuid, result)
                 except Cancelled:
                     self.progress.emit('任务已停止。', 0)
                     break
                 except Exception as error:
-                    self.result.emit(record.uuid, {'status': 'failed', 'error': str(error)})
+                    result = {'status': 'failed', 'error': str(error)}
+                self.result.emit(record.uuid, result)
+                self.item_finished.emit(record.uuid, result.get('status', 'complete'), monotonic())
         except Exception as error:
             self.failed.emit(str(error))
 
@@ -62,11 +68,14 @@ class MainWindow(QMainWindow):
     def __init__(self, root=None, manager=None):
         super().__init__()
         self.setWindowTitle(f'MEmu 空间清理工具  {__version__}')
-        self.resize(1160, 820)
-        self.setMinimumSize(940, 700)
+        self.resize(1160, 960)
+        self.setMinimumSize(940, 780)
         self.records = []
         self.results = {}
         self.worker = None
+        self.batch = None
+        self.batch_error = ''
+        self.scan_error = ''
         self.selected_ids = set()
         self.settings = state_root() / 'settings.json'
         try:
@@ -108,6 +117,14 @@ class MainWindow(QMainWindow):
         self.saving_label = self.card(cards, '已分析可减少', '—')
         self.backup_label = self.card(cards, '原盘备份占用', '—')
         outer.addLayout(cards)
+
+        timing = QHBoxLayout()
+        self.remaining_label = self.card(timing, '剩余待清理（含当前及失败项）', '0 台')
+        self.eta_label = self.card(timing, '预计剩余时间', '—')
+        self.elapsed_label = self.card(timing, '已运行时间', '00:00:00')
+        self.remaining_label.setToolTip('本轮所选实例中尚未成功完成的数量，包含当前、未开始和失败的实例。')
+        self.eta_label.setToolTip('完成首台后，按成功实例的耗时和数据盘大小估算本轮剩余时间；失败项不自动重试。')
+        outer.addLayout(timing)
 
         split = QSplitter(Qt.Vertical)
         self.table = QTableWidget(0, 7)
@@ -169,7 +186,11 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         outer.addWidget(self.progress)
         self.status = QLabel('就绪。先扫描目录，再勾选要处理的实例。')
+        self.status.setWordWrap(True)
         outer.addWidget(self.status)
+        self.batch_timer = QTimer(self)
+        self.batch_timer.setInterval(1000)
+        self.batch_timer.timeout.connect(self.update_batch_metrics)
         self.setStyleSheet('''
             QMainWindow { background:#f3f6fa; }
             QWidget { color:#1c2a3b; font-family:"Microsoft YaHei UI"; font-size:13px; }
@@ -226,6 +247,40 @@ class MainWindow(QMainWindow):
         self.backup_label.setText(human(sum(r.backup_bytes for r in self.records)))
         savings = [self.results[r.uuid].get('potential_saving_bytes', 0) for r in self.records if r.uuid in self.results]
         self.saving_label.setText(human(sum(savings)) if savings else '—')
+        if self.batch is None:
+            self.remaining_label.setText(f'{len(self.selected())} 台')
+
+    def update_batch_metrics(self):
+        if self.batch is None:
+            return
+        batch = self.batch
+        self.remaining_label.setText(f'{batch.remaining} / {batch.total} 台')
+        self.elapsed_label.setText(duration(batch.elapsed()))
+        if batch.finished_at is not None:
+            text = '已停止' if batch.state == 'stopped' else '本轮已结束' if batch.remaining else '已完成'
+        else:
+            estimate = batch.estimate()
+            text = '重新估算中' if estimate is None and batch.samples else '估算中（完成首台后）' if estimate is None else '约 ' + duration(max(1, round(estimate)))
+        self.eta_label.setText(text)
+
+    def on_item_started(self, uuid, at):
+        if self.batch:
+            self.batch.start_item(uuid, at)
+            self.update_batch_metrics()
+
+    def on_item_finished(self, uuid, status, at):
+        if self.batch:
+            self.batch.finish_item(uuid, status, at)
+            self.progress.setValue(int(self.batch.percent))
+            self.update_batch_metrics()
+
+    def batch_summary(self):
+        batch = self.batch
+        action = {'optimize': '清理', 'analyze': '分析', 'restore': '恢复', 'discard': '释放备份'}[batch.operation]
+        state = '已停止' if batch.state == 'stopped' else '结束' if batch.remaining else '完成'
+        summary = (f'{action}{state}：完成 {batch.completed}/{batch.total} 台，失败 {batch.failed} 台，'
+                   f'未处理 {batch.pending} 台；用时 {duration(batch.elapsed())}。')
+        return summary + ('错误：' + self.batch_error if self.batch_error else '')
 
     def populate(self, records):
         selected = {r.uuid for r in self.selected()} if self.records else self.selected_ids
@@ -284,6 +339,17 @@ class MainWindow(QMainWindow):
         self.settings.write_text(json.dumps({'root': self.root_edit.text(), 'manager': self.manager_edit.text(),
                                              'work': self.work_edit.text()}), encoding='utf-8')
         self.selected_ids = {r.uuid for r in records}
+        if operation != 'scan':
+            self.batch = BatchProgress(operation, records)
+            self.batch_error = ''
+            caption = {'optimize': '待清理', 'analyze': '待分析', 'restore': '待恢复', 'discard': '待释放备份'}[operation]
+            self.remaining_label.parentWidget().layout().itemAt(0).widget().setText(f'剩余{caption}（含当前及失败项）')
+            self.progress.setFormat('总体进度 %p%')
+            self.progress.setValue(0)
+            self.update_batch_metrics()
+            self.batch_timer.start()
+        else:
+            self.scan_error = ''
         self.set_busy(True)
         self.worker = Worker(operation, self.root_edit.text(), self.manager_edit.text(),
                              self.work_edit.text(), records,
@@ -292,11 +358,17 @@ class MainWindow(QMainWindow):
         self.worker.scanned.connect(self.populate)
         self.worker.result.connect(self.on_result)
         self.worker.failed.connect(self.on_error)
+        self.worker.item_started.connect(self.on_item_started)
+        self.worker.item_finished.connect(self.on_item_finished)
         self.worker.finished.connect(self.on_finished)
         self.worker.start()
 
     def on_progress(self, message, progress):
-        self.progress.setValue(int(progress))
+        if self.batch and self.batch.finished_at is None:
+            self.batch.update_progress(progress)
+            self.progress.setValue(int(self.batch.percent))
+        else:
+            self.progress.setValue(int(progress))
         self.status.setText(message)
         if not hasattr(self, 'last_log') or message != self.last_log:
             self.log.appendPlainText(datetime.now().strftime('%H:%M:%S  ') + message)
@@ -308,6 +380,10 @@ class MainWindow(QMainWindow):
         self.update_cards()
 
     def on_error(self, error):
+        if self.worker and self.worker.operation == 'scan':
+            self.scan_error = error
+        else:
+            self.batch_error = error
         self.status.setText('失败：' + error)
         self.log.appendPlainText(error)
 
@@ -315,7 +391,17 @@ class MainWindow(QMainWindow):
         operation = self.worker.operation
         self.set_busy(False)
         if operation != 'scan':
+            self.batch_timer.stop()
+            self.batch.finish(failed=bool(self.batch_error), cancelled=self.worker.cancel.is_set())
+            self.update_batch_metrics()
+            summary = self.batch_summary()
+            self.status.setText(summary)
+            self.log.appendPlainText(summary)
             QTimer.singleShot(20, lambda: self.start('scan'))
+        elif self.batch:
+            self.status.setText(self.batch_summary() + ('目录刷新失败：' + self.scan_error if self.scan_error else ''))
+        elif self.scan_error:
+            self.status.setText('扫描失败：' + self.scan_error)
         else:
             self.status.setText(f'扫描完成，共 {len(self.records)} 台。运行中的实例不会被修改。')
 
@@ -357,6 +443,9 @@ def launch(root=None, manager=None, smoke_output=None):
                 'rows': len(window.records), 'title': window.windowTitle(),
                 'cache_default': window.cache_check.isChecked(),
                 'backup_default': window.keep_check.isChecked(),
+                'remaining': window.remaining_label.text(),
+                'estimated_remaining': window.eta_label.text(),
+                'elapsed': window.elapsed_label.text(),
                 'running': sum(r.state == 'running' for r in window.records)}), encoding='utf-8')
             app.quit()
         QTimer.singleShot(2500, finish)

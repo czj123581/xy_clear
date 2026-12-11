@@ -1,3 +1,7 @@
+test_duration_supports_long_batches (test_batch.BatchTests.test_duration_supports_long_batches) ... ok
+test_failures_do_not_count_as_cleaned_or_skew_estimates (test_batch.BatchTests.test_failures_do_not_count_as_cleaned_or_skew_estimates) ... ok
+test_slow_active_item_reestimates_and_cancel_retains_remaining (test_batch.BatchTests.test_slow_active_item_reestimates_and_cancel_retains_remaining) ... ok
+test_weighted_estimate_and_elapsed_freeze (test_batch.BatchTests.test_weighted_estimate_and_elapsed_freeze) ... ok
 test_analysis_never_changes_original (test_cleaner.IntegrationTests.test_analysis_never_changes_original) ... ok
 test_cancellation_keeps_original (test_cleaner.IntegrationTests.test_cancellation_keeps_original) ... ok
 test_changed_backup_is_rejected (test_cleaner.IntegrationTests.test_changed_backup_is_rejected) ... ok
@@ -9,9 +13,11 @@ test_second_cleaner_is_rejected (test_cleaner.IntegrationTests.test_second_clean
 test_snapshot_rejected (test_cleaner.IntegrationTests.test_snapshot_rejected) ... ok
 test_write_lock_blocks_other_writers (test_cleaner.IntegrationTests.test_write_lock_blocks_other_writers) ... ok
 test_known_cache_allowlist_and_data_protection (test_cleaner.PolicyTests.test_known_cache_allowlist_and_data_protection) ... ok
+test_batch_metrics_timer_failures_stop_and_refresh (test_gui.GuiTests.test_batch_metrics_timer_failures_stop_and_refresh) ... ok
 test_scan_selection_defaults_and_results (test_gui.GuiTests.test_scan_selection_defaults_and_results) ... ok
+test_worker_reports_each_attempt_and_cancelled_item_stays_pending (test_gui.GuiTests.test_worker_reports_each_attempt_and_cancelled_item_stays_pending) ... ok
 
 ----------------------------------------------------------------------
-Ran 12 tests in 16.112s
+Ran 18 tests in 19.117s
 
 OK
