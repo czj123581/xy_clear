@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import sys
 from time import monotonic
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QUrl
@@ -18,7 +19,8 @@ from . import __version__
 from .batch import BatchProgress, duration
 from .inventory import Manager, scan
 from .safety import Cancelled, human
-from .service import Cleaner, state_root
+from .service import Cleaner, export_batch_report, preflight, state_root
+from .updates import UpdateError, install_latest
 
 
 class Worker(QThread):
@@ -34,6 +36,11 @@ class Worker(QThread):
         self.operation, self.root, self.manager_path = operation, root, manager_path
         self.work, self.records, self.options = work, records, options
         self.cancel = threading.Event()
+        self.pause_requested = threading.Event()
+
+    def wait_if_paused(self):
+        while self.pause_requested.is_set() and not self.cancel.is_set():
+            self.msleep(200)
 
     def run(self):
         try:
@@ -44,11 +51,24 @@ class Worker(QThread):
             cleaner = Cleaner(manager, work_root=self.work,
                               emit=self.progress.emit, cancel=self.cancel)
             for index, record in enumerate(self.records):
+                self.wait_if_paused()
                 if self.cancel.is_set():
                     break
                 self.item_started.emit(record.uuid, monotonic())
                 self.progress.emit(f'[{index + 1}/{len(self.records)}] {record.display_name}', 0)
                 try:
+                    if self.options.get('preflight') and self.operation in ('preflight', 'analyze', 'optimize'):
+                        check = preflight(record, manager, self.work)
+                        if not check.get('ok'):
+                            result = {'status': 'failed', 'error': '预检查失败：' + check.get('message', '未知原因')}
+                            self.result.emit(record.uuid, result)
+                            self.item_finished.emit(record.uuid, 'failed', monotonic())
+                            continue
+                        if self.operation == 'preflight':
+                            result = {'status': 'preflight-ok', **check}
+                            self.result.emit(record.uuid, result)
+                            self.item_finished.emit(record.uuid, 'preflight-ok', monotonic())
+                            continue
                     if self.operation in ('restore', 'discard'):
                         result = cleaner.backup_action(record, self.operation)
                     else:
@@ -76,7 +96,12 @@ class MainWindow(QMainWindow):
         self.batch = None
         self.batch_error = ''
         self.scan_error = ''
+        self.last_operation = ''
+        self.last_batch_results = []
         self.selected_ids = set()
+        self.display_records = []
+        self.sort_column = 1
+        self.sort_order = Qt.AscendingOrder
         self.settings = state_root() / 'settings.json'
         try:
             values = json.loads(self.settings.read_text(encoding='utf-8'))
@@ -126,6 +151,18 @@ class MainWindow(QMainWindow):
         self.eta_label.setToolTip('完成首台后，按成功实例的耗时和数据盘大小估算本轮剩余时间；失败项不自动重试。')
         outer.addLayout(timing)
 
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel('名称筛选'))
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText('输入模拟器名称，支持部分匹配')
+        self.filter_edit.textChanged.connect(self.apply_filter)
+        filters.addWidget(self.filter_edit, 1)
+        self.selected_only_check = QCheckBox('仅显示已勾选')
+        self.selected_only_check.toggled.connect(self.apply_filter)
+        filters.addWidget(self.selected_only_check)
+        filters.addWidget(QLabel('点击表头可排序（再次点击切换升降序）'))
+        outer.addLayout(filters)
+
         split = QSplitter(Qt.Vertical)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(['选择', '模拟器 / 实例', '状态', '数据盘占用', '可减少', '原盘备份', '处理结果'])
@@ -137,6 +174,8 @@ class MainWindow(QMainWindow):
         for col, width in ((0, 52), (2, 85), (3, 115), (4, 105), (5, 115)):
             self.table.setColumnWidth(col, width)
         self.table.itemChanged.connect(self.update_cards)
+        self.table.itemChanged.connect(self.on_table_item_changed)
+        self.table.horizontalHeader().sectionClicked.connect(self.sort_by_column)
         split.addWidget(self.table)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -154,8 +193,12 @@ class MainWindow(QMainWindow):
         self.cache_check.setToolTip('仅处理图库缩略图、安装器临时 APK、逍遥图片缓存和系统崩溃日志。')
         self.keep_check = QCheckBox('保留原盘备份（建议首次测试开启）')
         self.keep_check.setChecked(True)
+        self.auto_optimize_check = QCheckBox('分析完成后自动优化所选')
+        self.auto_optimize_check.setChecked(True)
+        self.auto_optimize_check.setToolTip('分析成功后，自动对分析通过的所选实例执行优化；失败的分析项不会自动写入。')
         row.addWidget(self.cache_check)
         row.addWidget(self.keep_check)
+        row.addWidget(self.auto_optimize_check)
         row.addStretch()
         outer.addLayout(row)
         note = QLabel('默认仅压缩闲置块。运行中的实例会跳过；保留备份时，须释放备份后才会实际腾出磁盘空间。')
@@ -169,16 +212,27 @@ class MainWindow(QMainWindow):
         self.optimize_button.setObjectName('primary')
         self.restore_button = QPushButton('恢复原盘')
         self.discard_button = QPushButton('释放备份空间')
+        self.preflight_button = QPushButton('预检查')
         self.report_button = QPushButton('打开报告')
         self.stop_button = QPushButton('停止')
+        self.pause_button = QPushButton('暂停')
+        self.pause_button.setEnabled(False)
+        self.retry_button = QPushButton('重试失败')
+        self.export_button = QPushButton('导出报告')
+        self.update_button = QPushButton('下载最新版')
         self.stop_button.setEnabled(False)
-        for button, operation in ((self.analyze_button, 'analyze'), (self.optimize_button, 'optimize'),
+        for button, operation in ((self.preflight_button, 'preflight'), (self.analyze_button, 'analyze'), (self.optimize_button, 'optimize'),
                                   (self.restore_button, 'restore'), (self.discard_button, 'discard')):
             button.clicked.connect(lambda checked=False, op=operation: self.start(op))
         self.stop_button.clicked.connect(self.stop)
+        self.pause_button.clicked.connect(self.toggle_pause)
+        self.retry_button.clicked.connect(self.retry_failed)
+        self.export_button.clicked.connect(self.export_report)
+        self.update_button.clicked.connect(self.download_update)
         self.report_button.clicked.connect(self.open_reports)
-        for button in (self.analyze_button, self.optimize_button, self.restore_button,
-                       self.discard_button, self.report_button, self.stop_button):
+        for button in (self.preflight_button, self.analyze_button, self.optimize_button, self.restore_button,
+                       self.discard_button, self.report_button, self.stop_button, self.pause_button,
+                       self.retry_button, self.export_button, self.update_button):
             actions.addWidget(button)
         outer.addLayout(actions)
         self.progress = QProgressBar()
@@ -234,12 +288,81 @@ class MainWindow(QMainWindow):
             field.setText(value)
 
     def selected(self):
-        return [record for row, record in enumerate(self.records)
-                if self.table.item(row, 0).checkState() == Qt.Checked]
+        by_uuid = {record.uuid: record for record in self.records}
+        return [by_uuid[uuid] for uuid in self.selected_ids if uuid in by_uuid]
 
     def select_all(self):
-        for row, record in enumerate(self.records):
+        for row, record in enumerate(self.display_records):
             self.table.item(row, 0).setCheckState(Qt.Checked if record.state == 'stopped' and not record.error else Qt.Unchecked)
+        self.apply_filter()
+
+    def on_table_item_changed(self, item):
+        if item.column() != 0 or item.row() >= len(self.display_records):
+            return
+        uuid = self.display_records[item.row()].uuid
+        if item.checkState() == Qt.Checked:
+            self.selected_ids.add(uuid)
+        else:
+            self.selected_ids.discard(uuid)
+        self.update_cards()
+
+    def _sort_key(self, record, column):
+        result = self.results.get(record.uuid, {})
+        if column == 1:
+            return (record.display_name or record.name or '').casefold()
+        if column == 2:
+            return record.state
+        if column == 3:
+            return record.size
+        if column == 4:
+            return result.get('potential_saving_bytes', -1)
+        if column == 5:
+            return record.backup_bytes
+        if column == 6:
+            return self.result_label(result).casefold()
+        return record.uuid
+
+    def sort_by_column(self, column):
+        if column == 0:
+            return
+        if self.sort_column == column:
+            self.sort_order = (Qt.DescendingOrder if self.sort_order == Qt.AscendingOrder
+                               else Qt.AscendingOrder)
+        else:
+            self.sort_column, self.sort_order = column, Qt.AscendingOrder
+        self.render_table()
+
+    def apply_filter(self, *args):
+        self.render_table()
+
+    def render_table(self):
+        query = self.filter_edit.text().strip().casefold()
+        records = [record for record in self.records
+                   if not query or query in (record.display_name or record.name).casefold()]
+        if self.selected_only_check.isChecked():
+            records = [record for record in records if record.uuid in self.selected_ids]
+        reverse = self.sort_order == Qt.DescendingOrder
+        records.sort(key=lambda record: self._sort_key(record, self.sort_column), reverse=reverse)
+        self.display_records = records
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(records))
+        states = {'stopped': '未运行', 'running': '运行中', 'unknown': '未知', 'unregistered': '未登记'}
+        for row, record in enumerate(records):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            check.setCheckState(Qt.Checked if record.uuid in self.selected_ids else Qt.Unchecked)
+            self.table.setItem(row, 0, check)
+            result = self.results.get(record.uuid, {})
+            values = [f'{record.display_name}  ({record.name})' if record.display_name != record.name else record.name,
+                      states.get(record.state, record.state), human(record.size),
+                      human(result.get('potential_saving_bytes')), human(record.backup_bytes),
+                      record.error or self.result_label(result)]
+            for col, value in enumerate(values, 1):
+                item = QTableWidgetItem(value)
+                item.setToolTip(record.error or record.disk or record.directory)
+                self.table.setItem(row, col, item)
+        self.table.blockSignals(False)
+        self.update_cards()
 
     def update_cards(self, *args):
         self.selection_label.setText(f'{len(self.selected())} 台')
@@ -276,49 +399,36 @@ class MainWindow(QMainWindow):
 
     def batch_summary(self):
         batch = self.batch
-        action = {'optimize': '清理', 'analyze': '分析', 'restore': '恢复', 'discard': '释放备份'}[batch.operation]
+        action = {'preflight': '预检查', 'optimize': '清理', 'analyze': '分析', 'restore': '恢复', 'discard': '释放备份'}[batch.operation]
         state = '已停止' if batch.state == 'stopped' else '结束' if batch.remaining else '完成'
         summary = (f'{action}{state}：完成 {batch.completed}/{batch.total} 台，失败 {batch.failed} 台，'
                    f'未处理 {batch.pending} 台；用时 {duration(batch.elapsed())}。')
         return summary + ('错误：' + self.batch_error if self.batch_error else '')
 
     def populate(self, records):
-        selected = {r.uuid for r in self.selected()} if self.records else self.selected_ids
-        self.table.blockSignals(True)
+        selected = {r.uuid for r in self.selected()} if self.records else set(self.selected_ids)
         self.records = records
-        self.table.setRowCount(len(records))
-        states = {'stopped': '未运行', 'running': '运行中', 'unknown': '未知', 'unregistered': '未登记'}
-        for row, record in enumerate(records):
-            check = QTableWidgetItem()
-            check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-            check.setCheckState(Qt.Checked if record.uuid in selected else Qt.Unchecked)
-            self.table.setItem(row, 0, check)
-            result = self.results.get(record.uuid, {})
-            values = [f'{record.display_name}  ({record.name})' if record.display_name != record.name else record.name,
-                      states.get(record.state, record.state), human(record.size),
-                      human(result.get('potential_saving_bytes')), human(record.backup_bytes),
-                      record.error or self.result_label(result)]
-            for col, value in enumerate(values, 1):
-                item = QTableWidgetItem(value)
-                item.setToolTip(record.error or record.disk or record.directory)
-                self.table.setItem(row, col, item)
-        self.table.blockSignals(False)
-        self.update_cards()
+        self.selected_ids = selected
+        self.render_table()
 
     @staticmethod
     def result_label(result):
         state = result.get('status', '')
         if state == 'complete':
             return '已优化 · 备份待释放' if result.get('backup_retained') else '已优化 · 空间已释放'
-        return {'analyzed': '分析完成', 'failed': result.get('error', '失败'), 'no-benefit': '无需优化',
+        return {'analyzed': '分析完成', 'preflight-ok': '预检查通过', 'failed': result.get('error', '失败'), 'no-benefit': '无需优化',
                 'restored': '已恢复原盘'}.get(state, state)
 
     def set_busy(self, busy):
-        for widget in (self.scan_button, self.analyze_button, self.optimize_button, self.restore_button,
+        for widget in (self.scan_button, self.preflight_button, self.analyze_button, self.optimize_button, self.restore_button,
                        self.discard_button, self.all_button, self.root_edit, self.manager_edit,
-                       self.work_edit, self.cache_check, self.keep_check, self.table):
+                       self.work_edit, self.cache_check, self.keep_check, self.auto_optimize_check,
+                       self.filter_edit, self.selected_only_check, self.table):
             widget.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
+        self.pause_button.setEnabled(busy)
+        self.retry_button.setEnabled(not busy and any(v.get('status') == 'failed' for v in self.results.values()))
+        self.export_button.setEnabled(not busy and bool(self.results))
 
     def start(self, operation):
         if self.worker and self.worker.isRunning():
@@ -338,11 +448,13 @@ class MainWindow(QMainWindow):
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         self.settings.write_text(json.dumps({'root': self.root_edit.text(), 'manager': self.manager_edit.text(),
                                              'work': self.work_edit.text()}), encoding='utf-8')
-        self.selected_ids = {r.uuid for r in records}
+        if operation != 'scan':
+            self.selected_ids = {r.uuid for r in records}
+        self.last_operation = operation
         if operation != 'scan':
             self.batch = BatchProgress(operation, records)
             self.batch_error = ''
-            caption = {'optimize': '待清理', 'analyze': '待分析', 'restore': '待恢复', 'discard': '待释放备份'}[operation]
+            caption = {'preflight': '待预检查', 'optimize': '待清理', 'analyze': '待分析', 'restore': '待恢复', 'discard': '待释放备份'}[operation]
             self.remaining_label.parentWidget().layout().itemAt(0).widget().setText(f'剩余{caption}（含当前及失败项）')
             self.progress.setFormat('总体进度 %p%')
             self.progress.setValue(0)
@@ -353,7 +465,8 @@ class MainWindow(QMainWindow):
         self.set_busy(True)
         self.worker = Worker(operation, self.root_edit.text(), self.manager_edit.text(),
                              self.work_edit.text(), records,
-                             {'clean': self.cache_check.isChecked(), 'keep_backup': self.keep_check.isChecked()})
+                              {'clean': self.cache_check.isChecked(), 'keep_backup': self.keep_check.isChecked(),
+                              'preflight': operation in ('preflight', 'analyze', 'optimize')})
         self.worker.progress.connect(self.on_progress)
         self.worker.scanned.connect(self.populate)
         self.worker.result.connect(self.on_result)
@@ -376,7 +489,9 @@ class MainWindow(QMainWindow):
 
     def on_result(self, uuid, result):
         self.results[uuid] = result
+        self.last_batch_results.append({'uuid': uuid, **result})
         self.log.appendPlainText(self.result_label(result))
+        self.render_table()
         self.update_cards()
 
     def on_error(self, error):
@@ -397,7 +512,18 @@ class MainWindow(QMainWindow):
             summary = self.batch_summary()
             self.status.setText(summary)
             self.log.appendPlainText(summary)
-            QTimer.singleShot(20, lambda: self.start('scan'))
+            if operation == 'analyze' and self.auto_optimize_check.isChecked():
+                ready = [record for record in self.selected()
+                         if self.results.get(record.uuid, {}).get('status') == 'analyzed']
+                self.selected_ids = {record.uuid for record in ready}
+                self.render_table()
+                if ready:
+                    self.log.appendPlainText(f'分析完成，自动优化 {len(ready)} 台实例。')
+                    QTimer.singleShot(20, lambda: self.start('optimize'))
+                else:
+                    QTimer.singleShot(20, lambda: self.start('scan'))
+            else:
+                QTimer.singleShot(20, lambda: self.start('scan'))
         elif self.batch:
             self.status.setText(self.batch_summary() + ('目录刷新失败：' + self.scan_error if self.scan_error else ''))
         elif self.scan_error:
@@ -410,6 +536,61 @@ class MainWindow(QMainWindow):
             self.worker.cancel.set()
             self.stop_button.setEnabled(False)
             self.status.setText('正在停止；等待当前安全步骤结束。')
+
+    def toggle_pause(self):
+        if not self.worker or not self.worker.isRunning():
+            return
+        if self.worker.pause_requested.is_set():
+            self.worker.pause_requested.clear()
+            self.pause_button.setText('暂停')
+            self.status.setText('已继续，等待当前实例步骤结束。')
+        else:
+            self.worker.pause_requested.set()
+            self.pause_button.setText('继续')
+            self.status.setText('已暂停，将在当前实例结束后暂停队列。')
+
+    def retry_failed(self):
+        failed = {uuid for uuid, result in self.results.items() if result.get('status') == 'failed'}
+        if not failed:
+            QMessageBox.information(self, '重试失败', '没有失败的实例。')
+            return
+        self.selected_ids = failed
+        self.render_table()
+        self.start(self.last_operation if self.last_operation in ('analyze', 'optimize') else 'optimize')
+
+    def export_report(self):
+        if not self.results:
+            QMessageBox.information(self, '导出报告', '当前没有可导出的结果。')
+            return
+        destination = state_root() / 'reports' / ('batch-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '.json')
+        export_batch_report(destination, self.last_batch_results or
+                            [{'uuid': uuid, **result} for uuid, result in self.results.items()],
+                            operation=self.last_operation,
+                            started_at='', finished_at=datetime.now().isoformat())
+        self.log.appendPlainText('报告已导出：' + str(destination))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(destination.parent)))
+
+    def download_update(self):
+        if getattr(self, 'update_worker', None) and self.update_worker.isRunning():
+            return
+        target = Path(sys.executable).with_name('MEmuCleaner-new.exe')
+        self.update_button.setEnabled(False)
+        self.status.setText('正在下载最新版并校验 SHA256…')
+        class UpdateWorker(QThread):
+            completed = Signal(object)
+            failed = Signal(str)
+            progress = Signal(int)
+            def run(worker_self):
+                try:
+                    result = install_latest(target, progress=lambda got, total: worker_self.progress.emit(int(got * 100 / total) if total else 0))
+                    worker_self.completed.emit(result)
+                except (UpdateError, Exception) as error:
+                    worker_self.failed.emit(str(error))
+        self.update_worker = UpdateWorker(self)
+        self.update_worker.progress.connect(lambda value: self.status.setText(f'正在下载最新版… {value}%'))
+        self.update_worker.completed.connect(lambda result: (self.update_button.setEnabled(True), self.status.setText('最新版已下载：' + result['path'])))
+        self.update_worker.failed.connect(lambda error: (self.update_button.setEnabled(True), self.status.setText('下载失败：' + error)))
+        self.update_worker.start()
 
     def open_reports(self):
         reports = state_root() / 'reports'

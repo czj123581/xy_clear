@@ -114,6 +114,47 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(events, [('start', 'a'), ('complete', 'a'),
                                   ('start', 'b'), ('failed', 'b'), ('start', 'c')])
 
+    def test_name_filter_selected_only_and_header_sort_keep_selection(self):
+        records = [Instance('root', 'folder' + name, 'config', uuid=name, name=name,
+                            display_name=display, state='stopped', size=size)
+                   for name, display, size in (('a', 'Alpha', 300), ('b', 'Beta', 100), ('c', 'Gamma', 200))]
+        window = MainWindow()
+        window.populate(records)
+        window.selected_ids = {'a', 'c'}
+        window.render_table()
+        window.filter_edit.setText('a')
+        self.assertEqual([r.uuid for r in window.display_records], ['a', 'b', 'c'])
+        window.filter_edit.setText('mm')
+        self.assertEqual([r.uuid for r in window.display_records], ['c'])
+        window.filter_edit.clear()
+        window.selected_only_check.setChecked(True)
+        self.assertEqual({r.uuid for r in window.display_records}, {'a', 'c'})
+        window.selected_only_check.setChecked(False)
+        window.sort_by_column(3)
+        self.assertEqual([r.uuid for r in window.display_records], ['b', 'c', 'a'])
+        window.sort_by_column(3)
+        self.assertEqual([r.uuid for r in window.display_records], ['a', 'c', 'b'])
+        self.assertEqual({r.uuid for r in window.selected()}, {'a', 'c'})
+        window.close()
+
+    def test_analysis_auto_optimize_uses_only_successful_items(self):
+        records = [Instance('root', 'folder' + name, 'config', uuid=name, name=name,
+                            display_name=name, state='stopped') for name in ('a', 'b')]
+        with patch.object(Worker, 'start'), patch('memu_cleaner.gui.QTimer.singleShot') as timer:
+            window = MainWindow()
+            window.populate(records)
+            window.selected_ids = {'a', 'b'}
+            window.on_result('a', {'status': 'analyzed', 'potential_saving_bytes': 100})
+            window.on_result('b', {'status': 'failed', 'error': 'bad'})
+            window.worker = Worker('analyze', 'root', '', '', records, {})
+            window.batch = __import__('memu_cleaner.batch', fromlist=['BatchProgress']).BatchProgress('analyze', records, started_at=0)
+            window.batch.finish(1)
+            window.auto_optimize_check.setChecked(True)
+            window.on_finished()
+            self.assertEqual(window.selected_ids, {'a'})
+            self.assertTrue(timer.called)
+            window.close()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

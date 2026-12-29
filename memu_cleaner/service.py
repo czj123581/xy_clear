@@ -19,6 +19,7 @@ from .safety import (CleanerError, atomic_json, check_cancel, digest, disk_guard
 
 BACKUP_SUFFIX = '.memu-cleaner-backup'
 STAGE_SUFFIX = '.memu-cleaner-stage'
+PEAK_SPACE_OVERHEAD = 768 * 1024 * 1024
 
 
 def resource_root():
@@ -33,6 +34,43 @@ def posix(path):
     path = Path(path).resolve()
     require(len(path.drive) == 2 and path.drive[1] == ':', '暂不支持网络路径。')
     return '/cygdrive/' + path.drive[0].lower() + path.as_posix()[2:]
+
+
+def preflight(instance, manager, work_root=None):
+    """Read-only checks performed before a batch item is started.
+
+    The return value is JSON friendly so the GUI or an existing controller can
+    show a reason and skip one bad instance without aborting the whole queue.
+    """
+    try:
+        fresh = read_instance(Path(instance.config), Path(instance.root))
+        require((fresh.uuid, fresh.disk) == (instance.uuid, instance.disk), '实例配置已发生变化，请重新扫描。')
+        target = Path(fresh.disk)
+        require(target.is_file(), '数据盘缺失；若存在清理备份，可使用恢复功能。')
+        manager.assert_off(fresh)
+        disk.read_header(target)
+        size = target.stat().st_size
+        work = Path(work_root) if work_root else state_root() / 'work'
+        free = shutil.disk_usage(work).free if work.exists() else shutil.disk_usage(work.parent).free
+        required = size * 3 + PEAK_SPACE_OVERHEAD
+        return {'ok': free >= required, 'uuid': fresh.uuid, 'instance': fresh.name,
+                'disk': str(target), 'disk_bytes': size, 'free_bytes': free,
+                'required_bytes': required,
+                'message': '' if free >= required else
+                f'临时目录空间不足，需要至少 {required / 2**30:.2f} GiB。'}
+    except Exception as error:
+        return {'ok': False, 'uuid': getattr(instance, 'uuid', ''),
+                'instance': getattr(instance, 'name', ''), 'message': str(error)}
+
+
+def export_batch_report(path, results, *, operation='', started_at='', finished_at=''):
+    """Write a portable JSON + CSV friendly batch report."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    payload = {'operation': operation, 'started_at': started_at,
+               'finished_at': finished_at, 'results': list(results)}
+    atomic_json(destination, payload)
+    return destination
 
 
 class Cleaner:
@@ -135,7 +173,7 @@ class Cleaner:
                 with disk.image_at(target) as image:
                     parts = disk.partitions(image)
                 # Peak bound: two sets of source allocations plus candidate and validation overhead.
-                required = original_stat.st_size * 3 + 768 * 1024 * 1024
+                required = original_stat.st_size * 3 + PEAK_SPACE_OVERHEAD
                 require(shutil.disk_usage(self.work_root).free >= required,
                         f'临时目录空间不足，需要至少 {required / 2**30:.2f} GiB。')
                 disk.extract(target, parts, job, self.emit, self.cancel)

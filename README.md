@@ -1,11 +1,13 @@
-# MEmu 空间清理工具 1.1
+# MEmu 空间清理工具 1.2
 
 ## 下载
 
-- [Windows 64 位 EXE](https://github.com/czj123581/xy_clear/releases/download/v1.1.0/MEmuCleaner.exe)
-- [完整源码包（含第三方对应源码）](https://github.com/czj123581/xy_clear/releases/download/v1.1.0/MEmuCleaner-source.zip)
-- [发布记录及 SHA256 校验文件](https://github.com/czj123581/xy_clear/releases/tag/v1.1.0)
+- [Windows 64 位 EXE](https://github.com/czj123581/xy_clear/releases/download/v1.2.0/MEmuCleaner.exe)
+- [完整源码包（含第三方对应源码）](https://github.com/czj123581/xy_clear/releases/download/v1.2.0/MEmuCleaner-source.zip)
+- [发布记录及 SHA256 校验文件](https://github.com/czj123581/xy_clear/releases/tag/v1.2.0)
 - [测试与验证记录](VALIDATION.md)
+
+中控台可调用 `memu_cleaner.updates.install_latest()` 自动检查最新版、下载并校验 SHA256 后替换本地 EXE，失败时不会覆盖原程序；调用示例见 [INTEGRATION.md](INTEGRATION.md)。
 
 Git 仓库提供工具源码、原生运行时、测试及构建脚本。体积较大的第三方源码归档包含在 Release 的完整源码包中，详见 [third-party-sources/README.md](third-party-sources/README.md)。
 
@@ -28,6 +30,14 @@ Windows 64 位独立 GUI，界面使用 Python + PySide6，与 `C:\codex_user\xy
 首台成功完成前显示“估算中”，随后根据成功实例的耗时和数据盘大小估算本轮剩余时间。磁盘速度、文件数量与校验耗时会影响实际时长，当前实例明显变慢时显示“重新估算中”。分析、恢复和释放备份也支持统计。
 
 完成、失败或停止后，保留本轮总耗时和剩余数量，状态栏列出完成、失败及未处理数量；自动刷新实例列表不会清空这些统计。开始下一轮任务时重新计时。
+
+## 1.2.0 界面功能
+
+- 名称筛选支持部分匹配；“仅显示已勾选”便于批量复核。
+- 点击表格标题可升序/降序排序：名称、状态、数据盘大小、可减少空间、备份大小和处理结果。筛选、排序和刷新不会丢失勾选。
+- 默认开启“分析完成后自动优化所选”：只有分析成功的实例会进入优化，失败实例不会自动写入。
+- “预检查”只读核对实例关闭、配置和磁盘格式、数据盘存在及临时空间，不通过的实例会跳过。
+- 支持暂停队列、重试失败实例、导出批量 JSON 报告和下载最新版 EXE。
 
 ## 清理边界
 
